@@ -1,0 +1,713 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>3D CityScapes — Printable Terrain Discs</title>
+
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<style>
+  :root{
+    --bg:#0e1116; --panel:#161b22; --panel2:#1c2330; --line:#2a313c;
+    --txt:#e6edf3; --muted:#8b97a7; --accent:#4f9dff; --accent2:#2fd6a6;
+    --warn:#ffb454;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--txt)}
+  #app{display:grid;grid-template-columns:340px 1fr;grid-template-rows:1fr;height:100vh}
+  @media(max-width:860px){#app{grid-template-columns:1fr;grid-template-rows:auto 1fr}}
+
+  /* ---- Sidebar ---- */
+  #side{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;overflow-y:auto}
+  .brand{padding:16px 16px 10px;border-bottom:1px solid var(--line)}
+  .brand h1{margin:0;font-size:17px;letter-spacing:.2px}
+  .brand p{margin:4px 0 0;font-size:12px;color:var(--muted)}
+  .sec{padding:14px 16px;border-bottom:1px solid var(--line)}
+  .sec h2{margin:0 0 10px;font-size:11px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted)}
+  label.row{display:block;margin:10px 0}
+  label.row .lbl{display:flex;justify-content:space-between;font-size:12px;margin-bottom:5px}
+  label.row .lbl b{color:var(--accent2);font-variant-numeric:tabular-nums;font-weight:600}
+  input[type=range]{width:100%;accent-color:var(--accent)}
+  input[type=text],input[type=number]{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--txt);border-radius:7px;padding:8px 9px;font-size:13px}
+  .search{display:flex;gap:6px}
+  .search button{white-space:nowrap}
+  .chk{display:flex;align-items:center;gap:8px;font-size:13px;margin:7px 0;cursor:pointer}
+  .chk input{width:16px;height:16px;accent-color:var(--accent)}
+  .coords{font-size:11px;color:var(--muted);margin-top:8px;font-variant-numeric:tabular-nums}
+  button{cursor:pointer;background:var(--panel2);color:var(--txt);border:1px solid var(--line);border-radius:8px;padding:9px 12px;font-size:13px;font-weight:600;transition:.15s}
+  button:hover{border-color:var(--accent);color:#fff}
+  button.primary{background:linear-gradient(180deg,#4f9dff,#2f7fe0);border-color:#2f7fe0;color:#fff}
+  button.primary:hover{filter:brightness(1.08)}
+  button.go{background:linear-gradient(180deg,#2fd6a6,#1fae84);border-color:#1fae84;color:#06251c}
+  button:disabled{opacity:.5;cursor:not-allowed}
+  .btnrow{display:flex;gap:8px;margin-top:6px}
+  .btnrow button{flex:1}
+  select{width:100%;background:var(--panel2);border:1px solid var(--line);color:var(--txt);border-radius:7px;padding:8px}
+  .hint{font-size:11px;color:var(--muted);line-height:1.5;margin-top:8px}
+
+  /* ---- Main ---- */
+  #main{position:relative;display:flex;flex-direction:column;min-width:0}
+  #tabs{display:flex;gap:2px;padding:8px 10px;background:var(--panel);border-bottom:1px solid var(--line)}
+  .tab{padding:7px 16px;border-radius:8px 8px 0 0;font-size:13px;font-weight:600;color:var(--muted);cursor:pointer;border:1px solid transparent}
+  .tab.active{color:#fff;background:var(--bg);border-color:var(--line);border-bottom-color:var(--bg)}
+  #stage{flex:1;position:relative;min-height:0}
+  #map{position:absolute;inset:0}
+  #viewer{position:absolute;inset:0;display:none}
+  #viewer canvas{display:block;position:absolute;top:0;left:0}
+
+  #status{position:absolute;left:50%;top:18px;transform:translateX(-50%);background:rgba(10,13,18,.92);border:1px solid var(--line);border-radius:10px;padding:10px 16px;font-size:13px;z-index:500;display:none;max-width:80%;text-align:center;box-shadow:0 8px 24px rgba(0,0,0,.4)}
+  #status.err{border-color:#ff6b6b;color:#ffb0b0}
+  .spinner{display:inline-block;width:13px;height:13px;border:2px solid var(--muted);border-top-color:var(--accent);border-radius:50%;animation:spin .8s linear infinite;vertical-align:-2px;margin-right:8px}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  #vinfo{position:absolute;left:12px;bottom:12px;background:rgba(10,13,18,.85);border:1px solid var(--line);border-radius:8px;padding:8px 11px;font-size:11px;color:var(--muted);z-index:400;line-height:1.6;font-variant-numeric:tabular-nums}
+  #vinfo b{color:var(--accent2)}
+  #vhelp{position:absolute;right:12px;bottom:12px;background:rgba(10,13,18,.85);border:1px solid var(--line);border-radius:8px;padding:8px 11px;font-size:11px;color:var(--muted);z-index:400}
+</style>
+</head>
+<body>
+<div id="app">
+  <!-- SIDEBAR -->
+  <aside id="side">
+    <div class="brand">
+      <h1>🗺️ 3D CityScapes</h1>
+      <p>Turn any map location into a printable terrain disc.</p>
+    </div>
+
+    <div class="sec">
+      <h2>1 · Location</h2>
+      <div class="search">
+        <input type="text" id="q" placeholder="Search a place…">
+        <button id="searchBtn">Go</button>
+      </div>
+      <div class="coords" id="coords">Click the map to set the centre.</div>
+    </div>
+
+    <div class="sec">
+      <h2>2 · Capture area</h2>
+      <label class="row">
+        <span class="lbl">Radius (real world) <b id="radiusV">1.0 km</b></span>
+        <input type="range" id="radius" min="150" max="12000" step="50" value="1000">
+      </label>
+      <div class="hint">The circle on the map is what gets printed, looking straight down.</div>
+    </div>
+
+    <div class="sec">
+      <h2>3 · Disc & relief</h2>
+      <label class="row">
+        <span class="lbl">Disc diameter (print) <b id="discV">120 mm</b></span>
+        <input type="range" id="disc" min="40" max="300" step="5" value="120">
+      </label>
+      <label class="row">
+        <span class="lbl">Vertical exaggeration <b id="exagV">2.0×</b></span>
+        <input type="range" id="exag" min="0.5" max="6" step="0.1" value="2">
+      </label>
+      <label class="row">
+        <span class="lbl">Base thickness <b id="baseV">3.0 mm</b></span>
+        <input type="range" id="base" min="1" max="12" step="0.5" value="3">
+      </label>
+    </div>
+
+    <div class="sec">
+      <h2>4 · Features</h2>
+      <label class="chk"><input type="checkbox" id="fTerrain" checked> Terrain relief (hills/valleys)</label>
+      <label class="chk"><input type="checkbox" id="fBuildings" checked> Buildings</label>
+      <label class="chk"><input type="checkbox" id="fWater" checked> Rivers &amp; water (recessed)</label>
+      <label class="chk"><input type="checkbox" id="fRoads" checked> Roads (engraved)</label>
+      <label class="row" style="margin-top:12px">
+        <span class="lbl">Detail / resolution <b id="qV">Standard</b></span>
+        <input type="range" id="quality" min="0" max="2" step="1" value="1">
+      </label>
+    </div>
+
+    <div class="sec">
+      <button id="buildBtn" class="primary" style="width:100%">⛰️ Generate 3D model</button>
+      <div class="btnrow">
+        <button id="exportBtn" class="go" disabled>⬇️ Export STL</button>
+      </div>
+      <div class="hint">Data: AWS Terrain Tiles (elevation) + OpenStreetMap (buildings, water, roads). Free, no account needed. Please use responsibly.</div>
+    </div>
+  </aside>
+
+  <!-- MAIN -->
+  <main id="main">
+    <div id="tabs">
+      <div class="tab active" data-tab="map">🗺️ Map</div>
+      <div class="tab" data-tab="viewer">🧊 3D Preview</div>
+    </div>
+    <div id="stage">
+      <div id="map"></div>
+      <div id="viewer">
+        <div id="vinfo"></div>
+        <div id="vhelp">drag to orbit · scroll to zoom · right-drag to pan</div>
+      </div>
+      <div id="status"></div>
+    </div>
+  </main>
+</div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="https://unpkg.com/three@0.128.0/build/three.min.js"></script>
+<script src="https://unpkg.com/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script src="https://unpkg.com/earcut@2.2.4/dist/earcut.min.js"></script>
+<script>
+/* ============================================================
+   3D CityScapes — printable terrain discs
+   ============================================================ */
+const $ = id => document.getElementById(id);
+
+/* ---------- State ---------- */
+let center = {lat:46.5197, lon:6.6323}; // Lausanne by default (nice relief + lake)
+const state = { lastModel:null };
+
+/* ---------- Map ---------- */
+const map = L.map('map',{zoomControl:true}).setView([center.lat,center.lon],13);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png',{
+  maxZoom:19, attribution:'© OpenStreetMap'
+}).addTo(map);
+
+let marker = L.marker([center.lat,center.lon],{draggable:true}).addTo(map);
+let circle = L.circle([center.lat,center.lon],{radius:1000,color:'#4f9dff',fillColor:'#4f9dff',fillOpacity:.12,weight:2}).addTo(map);
+
+function setCenter(lat,lon,fly){
+  center={lat,lon};
+  marker.setLatLng([lat,lon]);
+  circle.setLatLng([lat,lon]);
+  $('coords').textContent = `Centre: ${lat.toFixed(5)}, ${lon.toFixed(5)}`;
+  if(fly) map.setView([lat,lon], map.getZoom());
+}
+map.on('click', e=> setCenter(e.latlng.lat, e.latlng.lng));
+marker.on('dragend', e=>{ const p=e.target.getLatLng(); setCenter(p.lat,p.lng); });
+setCenter(center.lat,center.lon);
+
+/* fit circle in view on radius change */
+function updateCircle(){
+  const r = +$('radius').value;
+  circle.setRadius(r);
+}
+
+/* ---------- Search (Nominatim) ---------- */
+async function search(){
+  const q = $('q').value.trim();
+  if(!q) return;
+  showStatus('Searching…',true);
+  try{
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(q)}`,
+      {headers:{'Accept':'application/json'}});
+    const js = await r.json();
+    if(!js.length){ showStatus('No match found.',false,true); return; }
+    const {lat,lon}=js[0];
+    setCenter(+lat,+lon,true);
+    map.setView([+lat,+lon],13);
+    hideStatus();
+  }catch(err){ showStatus('Search failed: '+err.message,false,true); }
+}
+$('searchBtn').onclick=search;
+$('q').addEventListener('keydown',e=>{ if(e.key==='Enter'){e.preventDefault();search();}});
+
+/* ---------- Slider labels ---------- */
+function fmtKm(m){ return m>=1000 ? (m/1000).toFixed(m%1000?2:1)+' km' : Math.round(m)+' m'; }
+const Q=['Draft','Standard','High'];
+function bindSliders(){
+  $('radius').oninput=()=>{ $('radiusV').textContent=fmtKm(+$('radius').value); updateCircle(); };
+  $('disc').oninput =()=> $('discV').textContent  = $('disc').value+' mm';
+  $('exag').oninput =()=> $('exagV').textContent  = (+$('exag').value).toFixed(1)+'×';
+  $('base').oninput =()=> $('baseV').textContent  = (+$('base').value).toFixed(1)+' mm';
+  $('quality').oninput=()=> $('qV').textContent   = Q[+$('quality').value];
+}
+bindSliders();
+
+/* ---------- Tabs ---------- */
+document.querySelectorAll('.tab').forEach(t=>t.onclick=()=>switchTab(t.dataset.tab));
+function switchTab(name){
+  document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t.dataset.tab===name));
+  $('map').style.display   = name==='map'?'block':'none';
+  $('viewer').style.display= name==='viewer'?'block':'none';
+  if(name==='map') map.invalidateSize();
+  if(name==='viewer' && renderer) onResize();
+}
+
+/* ---------- Status ---------- */
+function showStatus(msg,spin,err){
+  const s=$('status'); s.style.display='block';
+  s.className=err?'err':''; s.innerHTML=(spin?'<span class="spinner"></span>':'')+msg;
+}
+function hideStatus(){ $('status').style.display='none'; }
+
+/* ============================================================
+   Geo helpers
+   ============================================================ */
+const R_EARTH=6378137;
+function metersPerDegLat(){ return 111320; }
+function metersPerDegLon(lat){ return 111320*Math.cos(lat*Math.PI/180); }
+// local meters (east,north) relative to center
+function toLocal(lat,lon){
+  return {
+    x:(lon-center.lon)*metersPerDegLon(center.lat),
+    y:(lat-center.lat)*metersPerDegLat()
+  };
+}
+// slippy tile math
+function lon2tile(lon,z){ return (lon+180)/360*Math.pow(2,z); }
+function lat2tile(lat,z){ const r=lat*Math.PI/180; return (1-Math.log(Math.tan(r)+1/Math.cos(r))/Math.PI)/2*Math.pow(2,z); }
+
+/* ============================================================
+   Elevation: AWS Terrarium terrain tiles
+   ============================================================ */
+function loadImage(url){
+  return new Promise((res,rej)=>{
+    const img=new Image(); img.crossOrigin='anonymous';
+    img.onload=()=>res(img); img.onerror=()=>rej(new Error('tile load failed'));
+    img.src=url;
+  });
+}
+
+async function fetchElevationGrid(radiusM, G){
+  const lat=center.lat, lon=center.lon;
+  const dLat=radiusM/metersPerDegLat();
+  const dLon=radiusM/metersPerDegLon(lat);
+  const north=lat+dLat, south=lat-dLat, west=lon-dLon, east=lon+dLon;
+
+  // choose zoom so ground sample distance <= area/G
+  const gsd=(2*radiusM)/G;
+  const mppZ0=156543.03*Math.cos(lat*Math.PI/180);
+  let z=Math.ceil(Math.log2(mppZ0/gsd));
+  z=Math.max(3,Math.min(13,z));
+
+  const n=Math.pow(2,z);
+  const xMin=Math.floor(lon2tile(west,z)), xMax=Math.floor(lon2tile(east,z));
+  const yMin=Math.floor(lat2tile(north,z)), yMax=Math.floor(lat2tile(south,z));
+  const tilesX=xMax-xMin+1, tilesY=yMax-yMin+1;
+
+  if(tilesX*tilesY>120) throw new Error('Area too large for this detail level — reduce radius or detail.');
+
+  const cv=document.createElement('canvas');
+  cv.width=tilesX*256; cv.height=tilesY*256;
+  const ctx=cv.getContext('2d',{willReadFrequently:true});
+
+  let done=0, total=tilesX*tilesY;
+  const jobs=[];
+  for(let ty=yMin;ty<=yMax;ty++){
+    for(let tx=xMin;tx<=xMax;tx++){
+      const url=`https://s3.amazonaws.com/elevation-tiles-prod/terrarium/${z}/${tx}/${ty}.png`;
+      jobs.push(loadImage(url).then(img=>{
+        ctx.drawImage(img,(tx-xMin)*256,(ty-yMin)*256);
+        done++; showStatus(`Fetching elevation… ${done}/${total}`,true);
+      }).catch(()=>{ done++; }));
+    }
+  }
+  await Promise.all(jobs);
+  const idata=ctx.getImageData(0,0,cv.width,cv.height).data;
+  const W=cv.width, H=cv.height;
+
+  // pixel position within the stitched canvas for a given lat/lon
+  function elevAt(la,lo){
+    const px=(lon2tile(lo,z)-xMin)*256;
+    const py=(lat2tile(la,z)-yMin)*256;
+    const x0=Math.max(0,Math.min(W-1,Math.floor(px)));
+    const y0=Math.max(0,Math.min(H-1,Math.floor(py)));
+    const i=(y0*W+x0)*4;
+    const r=idata[i],g=idata[i+1],b=idata[i+2];
+    return (r*256+g+b/256)-32768;
+  }
+
+  // build G×G elevation grid over the capture square [-radiusM..radiusM]
+  const elev=new Float32Array(G*G);
+  let min=Infinity,max=-Infinity;
+  for(let gy=0;gy<G;gy++){
+    const ny=1-gy/(G-1);                       // 0..1 south->north
+    const la=south+(north-south)*ny;
+    for(let gx=0;gx<G;gx++){
+      const lo=west+(east-west)*(gx/(G-1));
+      const e=elevAt(la,lo);
+      elev[gy*G+gx]=e;
+      // local meters to test inside disc for min/max normalisation
+      const mx=(gx/(G-1)*2-1)*radiusM, my=(ny*2-1)*radiusM;
+      if(mx*mx+my*my<=radiusM*radiusM){ if(e<min)min=e; if(e>max)max=e; }
+    }
+  }
+  if(!isFinite(min)){min=0;max=1;}
+  if(max-min<1) max=min+1;
+  return {elev,G,min,max,radiusM};
+}
+
+/* ============================================================
+   OSM features via Overpass
+   ============================================================ */
+async function fetchOSM(radiusM){
+  const {lat,lon}=center;
+  const r=Math.round(radiusM);
+  const want=[];
+  if($('fBuildings').checked) want.push(`way["building"](around:${r},${lat},${lon});`);
+  if($('fWater').checked){
+    want.push(`way["natural"="water"](around:${r},${lat},${lon});`);
+    want.push(`way["landuse"="reservoir"](around:${r},${lat},${lon});`);
+    want.push(`way["waterway"](around:${r},${lat},${lon});`);
+  }
+  if($('fRoads').checked) want.push(`way["highway"](around:${r},${lat},${lon});`);
+  if(!want.length) return {buildings:[],waterPolys:[],waterways:[],roads:[]};
+
+  const query=`[out:json][timeout:60];(${want.join('')});out geom;`;
+  const endpoints=['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+  let js=null,lastErr;
+  for(const ep of endpoints){
+    try{
+      const resp=await fetch(ep,{method:'POST',body:'data='+encodeURIComponent(query)});
+      if(!resp.ok) throw new Error('HTTP '+resp.status);
+      js=await resp.json(); break;
+    }catch(e){ lastErr=e; }
+  }
+  if(!js) throw new Error('OpenStreetMap query failed: '+(lastErr&&lastErr.message||''));
+
+  const buildings=[],waterPolys=[],waterways=[],roads=[];
+  for(const el of js.elements){
+    if(el.type!=='way'||!el.geometry) continue;
+    const pts=el.geometry.map(g=>toLocal(g.lat,g.lon));
+    const t=el.tags||{};
+    if(t.building){
+      if(pts.length>=3) buildings.push({pts,h:buildingHeight(t)});
+    }else if(t.natural==='water'||t.landuse==='reservoir'){
+      if(pts.length>=3) waterPolys.push(pts);
+    }else if(t.waterway){
+      waterways.push({pts,w:t.waterway==='river'?14:6});
+    }else if(t.highway){
+      roads.push({pts,w:roadWidth(t.highway)});
+    }
+  }
+  return {buildings,waterPolys,waterways,roads};
+}
+function buildingHeight(t){
+  if(t.height){ const h=parseFloat(t.height); if(!isNaN(h)) return h; }
+  if(t['building:levels']){ const l=parseFloat(t['building:levels']); if(!isNaN(l)) return l*3; }
+  return 6; // ~2 storeys default
+}
+function roadWidth(h){
+  if(['motorway','trunk','primary'].includes(h)) return 12;
+  if(['secondary','tertiary'].includes(h)) return 8;
+  if(['residential','unclassified','living_street'].includes(h)) return 5;
+  return 3;
+}
+
+/* ============================================================
+   Feature rasterisation → masks (water, road carve)
+   ============================================================ */
+function rasterMask(features,radiusM,M,mode){
+  // mode: 'fill' polygons, 'line' strokes. Shapes are feathered (blur) so edges
+  // sample as smooth ramps rather than hard 0/1 cliffs.
+  const cv=document.createElement('canvas'); cv.width=M; cv.height=M;
+  const ctx=cv.getContext('2d',{willReadFrequently:true});
+  ctx.fillStyle='#000'; ctx.fillRect(0,0,M,M);           // crisp black background
+  ctx.filter='blur('+(M/320).toFixed(2)+'px)';            // feather drawn shapes
+  ctx.strokeStyle='#fff'; ctx.fillStyle='#fff'; ctx.lineJoin='round'; ctx.lineCap='round';
+  const S=M/(2*radiusM);                      // px per metre
+  const toPx=p=>[ (p.x+radiusM)*S, (radiusM-p.y)*S ]; // y flip (north up)
+  for(const f of features){
+    const pts=f.pts||f;
+    ctx.beginPath();
+    pts.forEach((p,i)=>{ const [x,y]=toPx(p); i?ctx.lineTo(x,y):ctx.moveTo(x,y); });
+    if(mode==='fill'){ ctx.closePath(); ctx.fill(); }
+    else{ ctx.lineWidth=Math.max(1.5,(f.w||4)*S); ctx.stroke(); }
+  }
+  return {data:ctx.getImageData(0,0,M,M).data,M};
+}
+// bilinear grayscale sample → coverage 0..1 (soft edges)
+function sampleMask(mask,mx,my,radiusM){
+  const u=(mx+radiusM)/(2*radiusM), v=(radiusM-my)/(2*radiusM);
+  const fx=u*mask.M-0.5, fy=v*mask.M-0.5;
+  const x0=Math.floor(fx), y0=Math.floor(fy), tx=fx-x0, ty=fy-y0;
+  const M_=mask.M, d=mask.data;
+  const g=(x,y)=>(x<0||y<0||x>=M_||y>=M_)?0:d[(y*M_+x)*4]/255;
+  const a=g(x0,y0),b=g(x0+1,y0),c=g(x0,y0+1),e=g(x0+1,y0+1);
+  return (a*(1-tx)+b*tx)*(1-ty)+(c*(1-tx)+e*tx)*ty;
+}
+
+/* Clip a polygon (array of [x,y]) to a convex clip polygon (CCW). Sutherland–Hodgman. */
+function clipToConvex(subject, clip){
+  const isect=(p1,p2,A,B)=>{
+    const d=(p1[0]-p2[0])*(A[1]-B[1])-(p1[1]-p2[1])*(A[0]-B[0]);
+    const t=((p1[0]-A[0])*(A[1]-B[1])-(p1[1]-A[1])*(A[0]-B[0]))/d;
+    return [p1[0]+t*(p2[0]-p1[0]), p1[1]+t*(p2[1]-p1[1])];
+  };
+  let out=subject;
+  for(let i=0;i<clip.length && out.length;i++){
+    const A=clip[i], B=clip[(i+1)%clip.length];
+    const ex=B[0]-A[0], ey=B[1]-A[1];
+    const inside=p=> ex*(p[1]-A[1])-ey*(p[0]-A[0]) >= 0;  // left of edge (CCW = inside)
+    const inp=out; out=[];
+    for(let j=0;j<inp.length;j++){
+      const cur=inp[j], prev=inp[(j+inp.length-1)%inp.length];
+      const ci=inside(cur), pi=inside(prev);
+      if(ci){ if(!pi) out.push(isect(prev,cur,A,B)); out.push(cur); }
+      else if(pi){ out.push(isect(prev,cur,A,B)); }
+    }
+  }
+  return out;
+}
+
+/* ============================================================
+   Build geometry (triangle soup, millimetres, Z up)
+   ============================================================ */
+function buildModel(grid,osm,opts){
+  const {elev,G,min,max,radiusM}=grid;
+  const discR=opts.discDiameter/2;                 // mm
+  const hScale=discR/radiusM;                       // mm per metre (horizontal)
+  const vScale=hScale*opts.exag;                    // mm per metre (vertical)
+  const baseMm=opts.base;
+  const waterDepth=Math.min(baseMm*0.5, 1.6);       // mm carve
+  const roadDepth=Math.min(baseMm*0.25, 0.7);
+
+  // masks
+  const M=opts.maskRes;
+  const waterMask = opts.water ? rasterMask([...osm.waterPolys.map(p=>({pts:p})), ...osm.waterways], radiusM, M, 'fill') : null;
+  const waterLine = opts.water ? rasterMask(osm.waterways, radiusM, M, 'line') : null;
+  const roadMask  = opts.roads ? rasterMask(osm.roads, radiusM, M, 'line') : null;
+
+  // bilinear elevation sample (metres above min)
+  function elevM(mx,my){
+    const u=(mx+radiusM)/(2*radiusM), v=(radiusM-my)/(2*radiusM);
+    const fx=Math.min(G-1.001,Math.max(0,u*(G-1)));
+    const fy=Math.min(G-1.001,Math.max(0,v*(G-1)));
+    const x0=Math.floor(fx),y0=Math.floor(fy),tx=fx-x0,ty=fy-y0;
+    const a=elev[y0*G+x0],b=elev[y0*G+x0+1],c=elev[(y0+1)*G+x0],d=elev[(y0+1)*G+x0+1];
+    return (a*(1-tx)+b*tx)*(1-ty)+(c*(1-tx)+d*tx)*ty;
+  }
+  // top surface height in mm at local metres
+  function topMm(mx,my){
+    let relief = opts.terrain ? (elevM(mx,my)-min)*vScale : 0;
+    let carve=0;
+    if(waterMask){
+      const wc=Math.max(sampleMask(waterMask,mx,my,radiusM), waterLine?sampleMask(waterLine,mx,my,radiusM):0);
+      carve=Math.max(carve, waterDepth*wc);
+    }
+    if(roadMask) carve=Math.max(carve, roadDepth*sampleMask(roadMask,mx,my,radiusM));
+    relief-=carve;
+    if(relief<0) relief=0;
+    return baseMm + relief;
+  }
+
+  const tris=[];                 // terrain+walls+bottom
+  const btris=[];                // buildings
+  const A=opts.angular, Rd=opts.radial;
+  const vxy=(r,th)=>[ r*Math.cos(th)*hScale, r*Math.sin(th)*hScale ];
+
+  // top surface (polar) + remember outer ring for walls
+  const outer=[];
+  for(let j=0;j<A;j++){
+    const th0=j/A*2*Math.PI, th1=(j+1)/A*2*Math.PI;
+    for(let i=0;i<Rd;i++){
+      const r0=i/Rd*radiusM, r1=(i+1)/Rd*radiusM;
+      const mx00=r0*Math.cos(th0), my00=r0*Math.sin(th0);
+      const mx01=r0*Math.cos(th1), my01=r0*Math.sin(th1);
+      const mx10=r1*Math.cos(th0), my10=r1*Math.sin(th0);
+      const mx11=r1*Math.cos(th1), my11=r1*Math.sin(th1);
+      const p00=[...vxy(r0,th0),topMm(mx00,my00)];
+      const p01=[...vxy(r0,th1),topMm(mx01,my01)];
+      const p10=[...vxy(r1,th0),topMm(mx10,my10)];
+      const p11=[...vxy(r1,th1),topMm(mx11,my11)];
+      if(i===0){ tris.push([ [0,0,topMm(0,0)], p10, p11 ]); }
+      else{ tris.push([p00,p10,p11],[p00,p11,p01]); }
+      if(i===Rd-1) outer.push({p10,p11,th0,th1});
+    }
+  }
+  // outer wall (down to z=0) + flat bottom
+  for(const o of outer){
+    const a=o.p10, b=o.p11;
+    const a0=[a[0],a[1],0], b0=[b[0],b[1],0];
+    tris.push([a,b,b0],[a,b0,a0]);          // wall
+    tris.push([[0,0,0],b0,a0]);             // bottom fan
+  }
+
+  // buildings — footprints clipped to the disc so nothing overhangs the rim
+  if(opts.buildings){
+    const CLIPN=120, clipPoly=[];
+    for(let i=0;i<CLIPN;i++){ const a=i/CLIPN*2*Math.PI; clipPoly.push([radiusM*Math.cos(a),radiusM*Math.sin(a)]); }
+    let count=0;
+    for(const bld of osm.buildings){
+      if(count>4000) break;
+      // footprint in metres, drop closing duplicate
+      let fm=bld.pts.map(p=>[p.x,p.y]);
+      if(fm.length>1){const f=fm[0],l=fm[fm.length-1]; if(Math.abs(f[0]-l[0])<1e-6&&Math.abs(f[1]-l[1])<1e-6) fm.pop();}
+      if(fm.length<3) continue;
+      // crop to the disc (skip if fully outside)
+      const clipped=clipToConvex(fm,clipPoly);
+      if(clipped.length<3) continue;
+      let cx=0,cy=0; clipped.forEach(p=>{cx+=p[0];cy+=p[1];}); cx/=clipped.length; cy/=clipped.length;
+      const ring=clipped.map(p=>[p[0]*hScale,p[1]*hScale]);
+      const bottom=topMm(cx,cy)-0.2;                 // tuck into surface
+      const top=bottom+Math.max(bld.h*vScale, 0.8);
+      // caps via earcut
+      const flat=[]; ring.forEach(p=>flat.push(p[0],p[1]));
+      const idx=earcut(flat);
+      for(let k=0;k<idx.length;k+=3){
+        const A1=ring[idx[k]],B1=ring[idx[k+1]],C1=ring[idx[k+2]];
+        btris.push([[A1[0],A1[1],top],[B1[0],B1[1],top],[C1[0],C1[1],top]]);          // roof
+        btris.push([[A1[0],A1[1],bottom],[C1[0],C1[1],bottom],[B1[0],B1[1],bottom]]); // floor
+      }
+      for(let k=0;k<ring.length;k++){
+        const p=ring[k], q=ring[(k+1)%ring.length];
+        btris.push(
+          [[p[0],p[1],bottom],[q[0],q[1],bottom],[q[0],q[1],top]],
+          [[p[0],p[1],bottom],[q[0],q[1],top],[p[0],p[1],top]]);
+      }
+      count++;
+    }
+  }
+  return {tris,btris,discR,hScale,vScale,min,max,radiusM,
+          nBuildings:opts.buildings?osm.buildings.length:0};
+}
+
+function trisToGeometry(tris){
+  const pos=new Float32Array(tris.length*9);
+  let o=0;
+  for(const t of tris){ for(const v of t){ pos[o++]=v[0];pos[o++]=v[1];pos[o++]=v[2]; } }
+  const g=new THREE.BufferGeometry();
+  g.setAttribute('position',new THREE.BufferAttribute(pos,3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/* ============================================================
+   Three.js viewer
+   ============================================================ */
+let renderer,scene,camera,controls,terrainMesh,buildingMesh;
+function initViewer(){
+  const el=$('viewer');
+  renderer=new THREE.WebGLRenderer({antialias:true});
+  renderer.setPixelRatio(Math.min(2,devicePixelRatio));
+  renderer.setClearColor(0x0e1116);
+  el.insertBefore(renderer.domElement, el.firstChild);
+  scene=new THREE.Scene();
+  camera=new THREE.PerspectiveCamera(45,1,0.1,5000);
+  camera.up.set(0,0,1);
+  controls=new THREE.OrbitControls(camera,renderer.domElement);
+  controls.enableDamping=true;
+
+  scene.add(new THREE.AmbientLight(0xffffff,0.55));
+  const d1=new THREE.DirectionalLight(0xffffff,0.9); d1.position.set(1,0.6,1.4); scene.add(d1);
+  const d2=new THREE.DirectionalLight(0x88aaff,0.35); d2.position.set(-1,-0.8,0.6); scene.add(d2);
+
+  (function loop(){ requestAnimationFrame(loop); controls.update(); renderer.render(scene,camera); })();
+  window.addEventListener('resize',onResize);
+}
+function onResize(){
+  if(!renderer) return;
+  const el=$('stage'); const w=el.clientWidth||el.offsetWidth, h=el.clientHeight||el.offsetHeight;
+  if(!w||!h) return;
+  renderer.setSize(w,h); camera.aspect=w/h; camera.updateProjectionMatrix();
+}
+function showModel(model){
+  if(!renderer) initViewer();
+  if(terrainMesh){scene.remove(terrainMesh);terrainMesh.geometry.dispose();}
+  if(buildingMesh){scene.remove(buildingMesh);buildingMesh.geometry.dispose();}
+
+  terrainMesh=new THREE.Mesh(trisToGeometry(model.tris),
+    new THREE.MeshStandardMaterial({color:0xb9c4cf,roughness:0.95,metalness:0,flatShading:false,side:THREE.DoubleSide}));
+  scene.add(terrainMesh);
+
+  if(model.btris.length){
+    buildingMesh=new THREE.Mesh(trisToGeometry(model.btris),
+      new THREE.MeshStandardMaterial({color:0xe8a84f,roughness:0.8,metalness:0,side:THREE.DoubleSide}));
+    scene.add(buildingMesh);
+  }
+  // frame camera
+  const r=model.discR;
+  camera.position.set(r*1.4,-r*1.8,r*1.5);
+  controls.target.set(0,0,model.discR*0.15);
+  controls.update();
+  onResize();
+  $('vinfo').innerHTML =
+    `Disc <b>Ø${(model.discR*2).toFixed(0)} mm</b> · relief <b>${((model.max-model.min)*model.vScale).toFixed(1)} mm</b><br>`+
+    `Real area <b>Ø${fmtKm(model.radiusM*2)}</b> · elevation <b>${model.min.toFixed(0)}–${model.max.toFixed(0)} m</b><br>`+
+    `Scale <b>1:${Math.round(model.radiusM/model.discR*1000)}</b> · buildings <b>${model.nBuildings}</b> · triangles <b>${(model.tris.length+model.btris.length).toLocaleString()}</b>`;
+}
+
+/* ============================================================
+   STL export (binary)
+   ============================================================ */
+function exportSTL(model){
+  const all=model.tris.concat(model.btris);
+  const buf=new ArrayBuffer(84+all.length*50);
+  const dv=new DataView(buf);
+  // header 80 bytes left blank
+  dv.setUint32(80,all.length,true);
+  let o=84;
+  const nrm=new THREE.Vector3(),ab=new THREE.Vector3(),ac=new THREE.Vector3();
+  for(const t of all){
+    const [A,B,C]=t;
+    ab.set(B[0]-A[0],B[1]-A[1],B[2]-A[2]);
+    ac.set(C[0]-A[0],C[1]-A[1],C[2]-A[2]);
+    nrm.crossVectors(ab,ac).normalize();
+    dv.setFloat32(o,nrm.x,true);dv.setFloat32(o+4,nrm.y,true);dv.setFloat32(o+8,nrm.z,true);o+=12;
+    for(const v of t){ dv.setFloat32(o,v[0],true);dv.setFloat32(o+4,v[1],true);dv.setFloat32(o+8,v[2],true);o+=12; }
+    dv.setUint16(o,0,true);o+=2;
+  }
+  const blob=new Blob([buf],{type:'application/octet-stream'});
+  const a=document.createElement('a');
+  a.href=URL.createObjectURL(blob);
+  a.download=`cityscape_${center.lat.toFixed(4)}_${center.lon.toFixed(4)}_${(model.discR*2).toFixed(0)}mm.stl`;
+  a.click(); URL.revokeObjectURL(a.href);
+}
+
+/* ============================================================
+   Orchestration
+   ============================================================ */
+const QUALITY=[ {G:160,mask:384,ang:160,rad:110},
+                {G:256,mask:512,ang:220,rad:150},
+                {G:384,mask:768,ang:300,rad:200} ];
+
+$('buildBtn').onclick=async()=>{
+  const radiusM=+$('radius').value;
+  const q=QUALITY[+$('quality').value];
+  const opts={
+    discDiameter:+$('disc').value, exag:+$('exag').value, base:+$('base').value,
+    terrain:$('fTerrain').checked, buildings:$('fBuildings').checked,
+    water:$('fWater').checked, roads:$('fRoads').checked,
+    angular:q.ang, radial:q.rad, maskRes:q.mask
+  };
+  $('buildBtn').disabled=true; $('exportBtn').disabled=true;
+  try{
+    showStatus('Fetching elevation…',true);
+    const grid=await fetchElevationGrid(radiusM,q.G);
+
+    let osm={buildings:[],waterPolys:[],waterways:[],roads:[]};
+    if(opts.buildings||opts.water||opts.roads){
+      showStatus('Fetching map features (OpenStreetMap)…',true);
+      try{ osm=await fetchOSM(radiusM); }
+      catch(e){ showStatus('⚠️ '+e.message+' — building terrain only.',false,true);
+                await new Promise(r=>setTimeout(r,1800)); }
+    }
+    showStatus('Building 3D model…',true);
+    await new Promise(r=>setTimeout(r,20));
+    const model=buildModel(grid,osm,opts);
+    state.lastModel=model;
+    showModel(model);
+    switchTab('viewer');
+    hideStatus();
+    $('exportBtn').disabled=false;
+  }catch(err){
+    console.error(err);
+    showStatus('❌ '+err.message,false,true);
+  }finally{
+    $('buildBtn').disabled=false;
+  }
+};
+$('exportBtn').onclick=()=>{ if(state.lastModel) exportSTL(state.lastModel); };
+
+/* initial */
+updateCircle();
+setTimeout(()=>map.invalidateSize(),200);
+
+/* default to the user's current location (falls back to default if denied/unavailable) */
+function geolocate(){
+  if(!navigator.geolocation) return;
+  $('coords').textContent='Locating you…';
+  navigator.geolocation.getCurrentPosition(
+    pos=>{ const {latitude,longitude}=pos.coords; setCenter(latitude,longitude); map.setView([latitude,longitude],13); },
+    ()=>{ $('coords').textContent=`Centre: ${center.lat.toFixed(5)}, ${center.lon.toFixed(5)} (default — location unavailable)`; },
+    {timeout:8000, maximumAge:600000}
+  );
+}
+geolocate();
+</script>
+</body>
+</html>
