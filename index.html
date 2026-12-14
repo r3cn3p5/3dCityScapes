@@ -114,6 +114,7 @@
       <label class="chk"><input type="checkbox" id="fBuildings" checked> Buildings</label>
       <label class="chk"><input type="checkbox" id="fWater" checked> Rivers &amp; water (recessed)</label>
       <label class="chk"><input type="checkbox" id="fRoads" checked> Roads (engraved)</label>
+      <label class="chk"><input type="checkbox" id="fLoop"> Hanging loop (wall mount)</label>
       <label class="row" style="margin-top:12px">
         <span class="lbl">Detail / resolution <b id="qV">Standard</b></span>
         <input type="range" id="quality" min="0" max="2" step="1" value="1">
@@ -444,6 +445,23 @@ function clipToConvex(subject, clip){
   return out;
 }
 
+/* Flat washer/loop: outer radius Ro, hole Ri, from z=0 to z=H, centred (cx,cy). */
+function addLoop(tris,cx,cy,Ro,Ri,H,N){
+  for(let i=0;i<N;i++){
+    const a0=i/N*2*Math.PI, a1=(i+1)/N*2*Math.PI;
+    const O0=[cx+Ro*Math.cos(a0),cy+Ro*Math.sin(a0)], O1=[cx+Ro*Math.cos(a1),cy+Ro*Math.sin(a1)];
+    const I0=[cx+Ri*Math.cos(a0),cy+Ri*Math.sin(a0)], I1=[cx+Ri*Math.cos(a1),cy+Ri*Math.sin(a1)];
+    // top face (ring)
+    tris.push([[...O0,H],[...O1,H],[...I1,H]],[[...O0,H],[...I1,H],[...I0,H]]);
+    // bottom face (ring)
+    tris.push([[...O0,0],[...I0,0],[...I1,0]],[[...O0,0],[...I1,0],[...O1,0]]);
+    // outer wall
+    tris.push([[...O0,0],[...O1,0],[...O1,H]],[[...O0,0],[...O1,H],[...O0,H]]);
+    // inner wall (hole)
+    tris.push([[...I0,0],[...I1,H],[...I1,0]],[[...I0,0],[...I0,H],[...I1,H]]);
+  }
+}
+
 /* ============================================================
    Build geometry (triangle soup, millimetres, Z up)
    ============================================================ */
@@ -552,7 +570,18 @@ function buildModel(grid,osm,opts){
       count++;
     }
   }
-  return {tris,btris,discR,hScale,vScale,min,max,radiusM,
+  // hanging loop at the top (north) edge — flat ring with a through-hole, prints flat
+  let extentY=discR;
+  if(opts.loop){
+    const Ro=Math.min(12,Math.max(5,discR*0.12));
+    const Ri=Ro*0.45;
+    const H=Math.max(baseMm,2.5);
+    const cy=discR+Ro*0.55;                      // overlaps rim so it fuses to the disc
+    addLoop(tris,0,cy,Ro,Ri,H,48);
+    extentY=cy+Ro;
+  }
+
+  return {tris,btris,discR,extentY,hScale,vScale,min,max,radiusM,
           nBuildings:opts.buildings?osm.buildings.length:0};
 }
 
@@ -610,7 +639,7 @@ function showModel(model){
     scene.add(buildingMesh);
   }
   // frame camera
-  const r=model.discR;
+  const r=model.extentY||model.discR;
   camera.position.set(r*1.4,-r*1.8,r*1.5);
   controls.target.set(0,0,model.discR*0.15);
   controls.update();
@@ -661,7 +690,7 @@ $('buildBtn').onclick=async()=>{
   const opts={
     discDiameter:+$('disc').value, exag:+$('exag').value, base:+$('base').value,
     terrain:$('fTerrain').checked, buildings:$('fBuildings').checked,
-    water:$('fWater').checked, roads:$('fRoads').checked,
+    water:$('fWater').checked, roads:$('fRoads').checked, loop:$('fLoop').checked,
     angular:q.ang, radial:q.rad, maskRes:q.mask
   };
   $('buildBtn').disabled=true; $('exportBtn').disabled=true;
